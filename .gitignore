@@ -3,3 +3,4 @@
 /target/
 /crates/vector/web/target/
 crates/vector/public/.trunk-lock
+/crates/vector/public/.stage/

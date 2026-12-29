@@ -19,7 +19,7 @@ window.wasmBindings = bindings;
 let wasm;
 try {
 
-    wasm = await init({ module_or_path: '/vector-web-76ca9c7d4fd56da5_bg.wasm' });
+    wasm = await init({ module_or_path: '/vector-web-0546e91e05b03dfa_bg.wasm' });
 } catch (error) {
     dispatchEvent(new CustomEvent("TrunkApplicationStartupFailed", {detail: {error}}));
     throw error;
@@ -42,7 +42,7 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
         } catch (e) {}
       })();
     </script>
-  <link rel="modulepreload" href="/vector-web-8c583a6423ba6563.js" crossorigin="anonymous" integrity="sha384-05saOFf7asgQiDeoSXsiCsBRz0sTuyTry/UwQ6+81+WkXkZDc0g8rh7ziqgGgt37"><link rel="preload" href="/vector-web-76ca9c7d4fd56da5_bg.wasm" crossorigin="anonymous" integrity="sha384-wWl/d+8uVtQ8D4D13mOjWAIXfCA1FkvzH8te1aMus6IuEnE94FKmDtmbZaiqZWFF" as="fetch" type="application/wasm"></head>
+  <link rel="modulepreload" href="/vector-web-8c583a6423ba6563.js" crossorigin="anonymous" integrity="sha384-05saOFf7asgQiDeoSXsiCsBRz0sTuyTry/UwQ6+81+WkXkZDc0g8rh7ziqgGgt37"><link rel="preload" href="/vector-web-0546e91e05b03dfa_bg.wasm" crossorigin="anonymous" integrity="sha384-r2AfK+/obPsDnlL/mOA95GaTK+tSKue1nrFzAaRHmzrD5lWAu+XZIRVVziUt6JT3" as="fetch" type="application/wasm"></head>
   <body>
     <div id="app"></div>
     <div class="boot-screen" id="boot-screen">

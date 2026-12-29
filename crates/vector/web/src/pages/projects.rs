@@ -805,7 +805,7 @@ fn ObjectiveCard(
                             class="btn btn-icon btn-xs btn-ghost"
                             title="Sposta giù"
                             aria-label="Sposta obiettivo giù"
-                            disabled=index + 1 >= order_ids.len()
+                            disabled={index + 1 >= order_ids.len()}
                             on:click=move |_: leptos::ev::MouseEvent| {
                                 if index + 1 < move_down_order_ids.len() && !read_only {
                                     let mut order = move_down_order_ids.clone();
@@ -835,7 +835,7 @@ fn ObjectiveCard(
                                     format!("Completa prima i {open_steps} task aperti")
                                 }
                                 aria-label="Completa obiettivo"
-                                disabled=open_steps > 0
+                                disabled={open_steps > 0}
                                 on:click=move |_: leptos::ev::MouseEvent| {
                                     actions::finish_objective(ctx, finish_objective_id.clone())
                                 }

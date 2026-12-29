@@ -131,6 +131,15 @@ pub async fn init_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
+/// Serializes all full-table writers so concurrent requests cannot deadlock.
+async fn lock_writes(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(0x5645_4354_4f52_i64)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
 fn iso(value: DateTime<Utc>) -> String {
     value.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
@@ -241,6 +250,7 @@ pub async fn read_config(pool: &PgPool) -> Result<Config, sqlx::Error> {
 /// Writes configuration, projects, and habits in one transaction.
 pub async fn write_config(pool: &PgPool, config: &Config) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
+    lock_writes(&mut tx).await?;
     sqlx::query(
         "INSERT INTO app_config (id, urgency_threshold_days, enforce_priority_order, limit_daily_tasks_by_priority)
          VALUES (1, $1, $2, $3)
@@ -345,6 +355,7 @@ pub async fn read_log(pool: &PgPool) -> Result<Vec<LogEntry>, sqlx::Error> {
 /// Replaces all daily log entries in one transaction.
 pub async fn write_log(pool: &PgPool, log: &[LogEntry]) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
+    lock_writes(&mut tx).await?;
     sqlx::query("DELETE FROM log_entries")
         .execute(&mut *tx)
         .await?;
@@ -394,6 +405,7 @@ pub async fn read_steps(pool: &PgPool) -> Result<Vec<Step>, sqlx::Error> {
 /// Writes all steps in array order, deleting removed identifiers.
 pub async fn write_steps(pool: &PgPool, steps: &[Step]) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
+    lock_writes(&mut tx).await?;
     let ids: Vec<String> = steps.iter().map(|step| step.id.clone()).collect();
     sqlx::query("DELETE FROM steps WHERE id != ALL($1::text[])")
         .bind(&ids)
@@ -459,6 +471,7 @@ pub async fn read_objectives(pool: &PgPool) -> Result<Vec<Objective>, sqlx::Erro
 /// Writes all objectives, deleting removed identifiers.
 pub async fn write_objectives(pool: &PgPool, objectives: &[Objective]) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
+    lock_writes(&mut tx).await?;
     let ids: Vec<String> = objectives
         .iter()
         .map(|objective| objective.id.clone())

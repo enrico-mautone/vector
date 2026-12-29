@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
 - Recompute project priority on add, edit, finish, and reorder; reject project creation without a positive dollar value (`Valore del progetto mancante.`).
 - Serve `.wasm` files as `application/wasm`.
 
+### Fixed
+
+- Fixed project objective buttons that rendered malformed attributes when a `view!` attribute expression contained an unbraced `>`; the stray handler bodies ran on render and caused a `/projects` request and toast loop.
+- Serialized PostgreSQL write transactions with a transaction advisory lock to prevent deadlocks under concurrent requests.
+
 ## [0.1.0] - 2026-12-28
 
 ### Added
