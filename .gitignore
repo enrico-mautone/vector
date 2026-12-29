@@ -1,4 +1,5 @@
 /.rustify/
+/.env
 /target/
 /crates/vector/web/target/
 crates/vector/public/.trunk-lock
