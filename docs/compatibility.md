@@ -1,6 +1,6 @@
 # Compatibility: Vector
 
-This document states the compatible behavior, the incompatible behavior, and the limitations of the Rust implementation.
+This document states the compatible behavior, the incompatible behavior, and the limitations of the initial Rust reconstruction. The frontend is now the Rust/Leptos application described by ADR 0005, and the product extensions are described by ADR 0006. Asset byte identity statements below refer to the reconstruction baseline.
 
 ## Summary
 

@@ -1,0 +1,14 @@
+[build]
+target = "index.html"
+dist = "../public"
+public_url = "/"
+filehash = true
+release = true
+
+[serve]
+addresses = ["127.0.0.1"]
+port = 3000
+open = false
+
+[watch]
+watch = ["src", "index.html", "styles.css", "assets"]

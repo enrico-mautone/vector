@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Rust/Leptos CSR web interface in `crates/vector/web`, built with Trunk and embedded into the `vector` binary from `crates/vector/public`.
+- Value-based project ranking: mandatory dollar value on project creation, urgency/effort scoring, live rank preview in the project modal, and active/unlocked value totals.
+- Read-only system habits ("Avanza sui progetti", "Definisci obiettivi") derived from project activity, plus custom habit creation, editing, deletion, and consistency heatmaps (year, month, week).
+- Gamification data on home: XP, level and title, level progress, daily XP goal, activity streak, and value unlocked.
+- Settings page with priority gates, appearance themes, account actions, and value engine explanation.
+
+### Changed
+
+- Replaced the embedded React bundle with the compiled Leptos/WASM frontend.
+- Added the `value_dollars`, `value_economic`, `value_opportunity`, `value_urgency`, and `value_effort` project fields with schema backfill.
+- Recompute project priority on add, edit, finish, and reorder; reject project creation without a positive dollar value (`Valore del progetto mancante.`).
+- Serve `.wasm` files as `application/wasm`.
+
 ## [0.1.0] - 2026-12-28
 
 ### Added

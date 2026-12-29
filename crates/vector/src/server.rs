@@ -6,8 +6,8 @@
 use crate::auth::{self, Claims};
 use crate::db;
 use crate::domain::{
-    self, ActionProject, Config, HabitStatus, LogEntry, LoggedStep, Objective, Project, ProjectLog,
-    Step,
+    self, ActionProject, Config, Gamification, Habit, HabitStatus, LogEntry, LoggedStep, Objective,
+    Project, ProjectLog, Step,
 };
 use crate::frontend;
 use crate::quote;
@@ -38,6 +38,7 @@ struct HomeResponse {
     today: String,
     quote: Option<quote::Quote>,
     config: Config,
+    gamification: Gamification,
 }
 
 #[derive(Serialize)]
@@ -85,6 +86,9 @@ pub async fn serve(pool: PgPool, jwt_secret: String, port: u16) -> Result<(), St
         .route("/api/steps/{id}/delete", post(delete_step))
         .route("/api/steps/{id}/move", post(move_step))
         .route("/api/habits", get(habits))
+        .route("/api/habits/add", post(add_habit))
+        .route("/api/habits/{id}/edit", post(edit_habit))
+        .route("/api/habits/{id}/delete", post(delete_habit))
         .route("/api/projects", get(projects))
         .route("/api/projects/add", post(add_project))
         .route("/api/projects/reorder", post(reorder_projects))
@@ -244,6 +248,7 @@ async fn home(State(state): State<AppState>) -> Response {
     };
     let (actions_today, habits_status) =
         domain::build_home_data(&config, &log, &steps, &objectives, &today);
+    let gamification = domain::build_gamification(&config, &log, &steps, &objectives, &today);
     serialize_response(
         StatusCode::OK,
         &HomeResponse {
@@ -252,6 +257,7 @@ async fn home(State(state): State<AppState>) -> Response {
             today,
             quote,
             config,
+            gamification,
         },
     )
 }
@@ -403,6 +409,7 @@ async fn finish_project(State(state): State<AppState>, body: Bytes) -> Response 
         );
     }
     project.archived = Some(true);
+    domain::recompute_priorities(&mut config.projects);
     if let Err(error) = db::write_config(&state.pool, &config).await {
         return db_error(error);
     }
@@ -751,12 +758,16 @@ async fn habits(
     State(state): State<AppState>,
     Query(params): Query<HashMap<String, String>>,
 ) -> Response {
-    let (config, log) =
-        match tokio::try_join!(db::read_config(&state.pool), db::read_log(&state.pool)) {
-            Ok(values) => values,
-            Err(error) => return db_error(error),
-        };
-    let done_map = domain::build_habit_done_map(&config, &log);
+    let (config, log, objectives) = match tokio::try_join!(
+        db::read_config(&state.pool),
+        db::read_log(&state.pool),
+        db::read_objectives(&state.pool)
+    ) {
+        Ok(values) => values,
+        Err(error) => return db_error(error),
+    };
+    let done_map = domain::build_habit_done_map(&config, &log, &objectives);
+    let habits = domain::all_habits(&config);
     let view = match params.get("view").map(String::as_str) {
         Some("month") => "month",
         Some("week") => "week",
@@ -769,7 +780,7 @@ async fn habits(
             .filter(|value| *value != 0)
             .map(|value| value as i32)
             .unwrap_or_else(domain::local_year);
-        let (columns, rows) = domain::build_year_view(&config.habits, &done_map, year);
+        let (columns, rows) = domain::build_year_view(&habits, &done_map, year);
         json_response(
             StatusCode::OK,
             &json!({
@@ -795,8 +806,7 @@ async fn habits(
         let normalized = add_months(year, month, 0);
         let view_year = normalized.0;
         let view_month = normalized.1;
-        let (columns, rows) =
-            domain::build_month_view(&config.habits, &done_map, view_year, view_month);
+        let (columns, rows) = domain::build_month_view(&habits, &done_map, view_year, view_month);
         let prev = add_months(view_year, view_month, -1);
         let next = add_months(view_year, view_month, 1);
         json_response(
@@ -818,7 +828,7 @@ async fn habits(
             .and_then(|value| domain::parse_date(value))
             .unwrap_or_else(domain::local_date);
         let week_start = domain::start_of_week(ref_date);
-        let (columns, rows) = domain::build_week_view(&config.habits, &done_map, week_start);
+        let (columns, rows) = domain::build_week_view(&habits, &done_map, week_start);
         let prev_week = domain::ymd(week_start - Duration::days(7));
         let next_week = domain::ymd(week_start + Duration::days(7));
         json_response(
@@ -832,6 +842,81 @@ async fn habits(
             }),
         )
     }
+}
+
+async fn add_habit(State(state): State<AppState>, body: Bytes) -> Response {
+    let body = parse_body(&body);
+    let Some(name) = string_field(&body, "name")
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+    else {
+        return message_error(StatusCode::BAD_REQUEST, "Nome abitudine mancante.");
+    };
+    let mut config = match db::read_config(&state.pool).await {
+        Ok(config) => config,
+        Err(error) => return db_error(error),
+    };
+    let habit = Habit {
+        id: domain::generate_id(),
+        name,
+    };
+    config.habits.push(habit.clone());
+    if let Err(error) = db::write_config(&state.pool, &config).await {
+        return db_error(error);
+    }
+    json_response(StatusCode::OK, &json!({"ok": true, "habit": habit}))
+}
+
+async fn edit_habit(
+    State(state): State<AppState>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    body: Bytes,
+) -> Response {
+    if domain::is_system_habit(&id) {
+        return message_error(StatusCode::BAD_REQUEST, "Abitudine di sistema.");
+    }
+    let body = parse_body(&body);
+    let Some(name) = string_field(&body, "name")
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+    else {
+        return message_error(StatusCode::BAD_REQUEST, "Nome abitudine mancante.");
+    };
+    let mut config = match db::read_config(&state.pool).await {
+        Ok(config) => config,
+        Err(error) => return db_error(error),
+    };
+    let Some(habit) = config.habits.iter_mut().find(|habit| habit.id == id) else {
+        return message_error(StatusCode::NOT_FOUND, "Habit non trovata.");
+    };
+    habit.name = name;
+    let updated = habit.clone();
+    if let Err(error) = db::write_config(&state.pool, &config).await {
+        return db_error(error);
+    }
+    json_response(StatusCode::OK, &json!({"ok": true, "habit": updated}))
+}
+
+async fn delete_habit(
+    State(state): State<AppState>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Response {
+    if domain::is_system_habit(&id) {
+        return message_error(StatusCode::BAD_REQUEST, "Abitudine di sistema.");
+    }
+    let mut config = match db::read_config(&state.pool).await {
+        Ok(config) => config,
+        Err(error) => return db_error(error),
+    };
+    let before = config.habits.len();
+    config.habits.retain(|habit| habit.id != id);
+    if config.habits.len() == before {
+        return message_error(StatusCode::NOT_FOUND, "Habit non trovata.");
+    }
+    if let Err(error) = db::write_config(&state.pool, &config).await {
+        return db_error(error);
+    }
+    json_response(StatusCode::OK, &json!({"ok": true}))
 }
 
 fn objective_with_steps(
@@ -888,6 +973,27 @@ async fn projects(State(state): State<AppState>) -> Response {
     serialize_response(StatusCode::OK, &ProjectsResponse { projects: list })
 }
 
+fn parse_dollar_value(value: Option<&Value>) -> Option<f64> {
+    let raw = match value {
+        Some(Value::Number(number)) => number.as_f64()?,
+        Some(Value::String(text)) => {
+            let trimmed = text.trim().replace(['$', ' '], "");
+            let cleaned = if trimmed.contains(',') && !trimmed.contains('.') {
+                trimmed.replace(',', ".")
+            } else {
+                trimmed.replace(',', "")
+            };
+            cleaned.parse::<f64>().ok()?
+        }
+        _ => return None,
+    };
+    if raw.is_finite() && raw > 0.0 {
+        Some((raw * 100.0).round() / 100.0)
+    } else {
+        None
+    }
+}
+
 async fn add_project(State(state): State<AppState>, body: Bytes) -> Response {
     let body = parse_body(&body);
     let name = string_field(&body, "name");
@@ -898,6 +1004,12 @@ async fn add_project(State(state): State<AppState>, body: Bytes) -> Response {
     else {
         return message_error(StatusCode::BAD_REQUEST, "Nome progetto mancante.");
     };
+    let Some(value_dollars) = parse_dollar_value(body.get("valueDollars")) else {
+        return message_error(StatusCode::BAD_REQUEST, "Valore del progetto mancante.");
+    };
+    let description = string_field(&body, "description")
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
     let mut config = match db::read_config(&state.pool).await {
         Ok(config) => config,
         Err(error) => return db_error(error),
@@ -914,17 +1026,25 @@ async fn add_project(State(state): State<AppState>, body: Bytes) -> Response {
         name: trimmed.to_string(),
         priority: max_priority + 1,
         archived: None,
-        description: None,
+        description,
+        value_dollars: Some(value_dollars),
         value_economic: None,
         value_opportunity: None,
-        value_urgency: None,
-        value_effort: None,
+        value_urgency: clamp15(body.get("valueUrgency")),
+        value_effort: clamp15(body.get("valueEffort")),
     };
-    config.projects.push(project.clone());
+    let project_id = project.id.clone();
+    config.projects.push(project);
+    domain::recompute_priorities(&mut config.projects);
     if let Err(error) = db::write_config(&state.pool, &config).await {
         return db_error(error);
     }
-    json_response(StatusCode::OK, &json!({"ok": true, "project": project}))
+    let created = config
+        .projects
+        .iter()
+        .find(|item| item.id == project_id)
+        .cloned();
+    json_response(StatusCode::OK, &json!({"ok": true, "project": created}))
 }
 
 async fn reorder_projects(State(state): State<AppState>, body: Bytes) -> Response {
@@ -950,6 +1070,7 @@ async fn reorder_projects(State(state): State<AppState>, body: Bytes) -> Respons
             }
         }
     }
+    domain::recompute_priorities(&mut config.projects);
     if let Err(error) = db::write_config(&state.pool, &config).await {
         return db_error(error);
     }
@@ -1015,11 +1136,18 @@ async fn edit_project(
     } else {
         Some(trimmed_description)
     };
+    if let Some(raw_value) = body.get("valueDollars") {
+        let Some(value_dollars) = parse_dollar_value(Some(raw_value)) else {
+            return message_error(StatusCode::BAD_REQUEST, "Valore del progetto mancante.");
+        };
+        project.value_dollars = Some(value_dollars);
+    }
     project.value_economic = clamp15(body.get("valueEconomic"));
     project.value_opportunity = clamp15(body.get("valueOpportunity"));
     project.value_urgency = clamp15(body.get("valueUrgency"));
     project.value_effort = clamp15(body.get("valueEffort"));
-    let updated = project.clone();
+    domain::recompute_priorities(&mut config.projects);
+    let updated = config.projects.iter().find(|item| item.id == id).cloned();
     if let Err(error) = db::write_config(&state.pool, &config).await {
         return db_error(error);
     }

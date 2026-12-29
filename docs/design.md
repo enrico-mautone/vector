@@ -14,6 +14,7 @@ The design preserves per-request route dispatch order (login exemption, auth mid
 | Crate | Kind | Original container | Public contract |
 | --- | --- | --- | --- |
 | `vector` | bin and lib | C-001 | `vector::server::run`, `vector::db`, `vector::auth`, `vector::domain`, `vector::quote`, `vector::frontend` |
+| `vector-web` | bin (WASM) | C-007 | Leptos 0.8 CSR frontend compiled by Trunk into `crates/vector/public` |
 
 | Original component | Rust module | Responsibility and boundary | Preserved state and interfaces |
 | --- | --- | --- | --- |
@@ -22,7 +23,9 @@ The design preserves per-request route dispatch order (login exemption, auth mid
 | C-003 | `crates/vector/src/auth.rs` | bcrypt password verification and hashing, HS256 JWT signing and verification, bearer claim extraction | JWT claims `sub`, `email`, `iat`, `exp` with 30-day expiry and bcrypt cost 12 from REQ-001, REQ-005, REQ-007 |
 | C-004 | `crates/vector/src/domain.rs` | Domain models, ordering and active-objective rules, home action flags, priority and daily-limit gates, habit levels and streaks, bulk step parsing, clamping, identifier generation | JSON model shapes and rules from REQ-008 through REQ-063 |
 | C-005 | `crates/vector/src/quote.rs` | Outbound random quote fetch with null fallback | Home `quote` field contract from REQ-008 |
-| C-006 | `crates/vector/src/frontend.rs` | `include_dir!` embedding of the original compiled `public/` assets and MIME resolution | Original asset bytes, MIME types, and SPA fallback from REQ-064 |
+| C-006 | `crates/vector/src/frontend.rs` | `include_dir!` embedding of the built frontend bundle in `crates/vector/public`, MIME resolution, and SPA fallback | Hashed assets, `application/wasm`, and SPA fallback from REQ-064 (ADR 0005) |
+| C-007 | `crates/vector/web` | Rust/Leptos CSR application (login, home, projects, habits, settings, modals, toasts, theme) built with Trunk | Web UI over the JSON API; source in `crates/vector/web`, output in `crates/vector/public` |
+| C-008 | `crates/vector/src/{domain,server,db}.rs` | Value-based project ranking, system habits, custom habit CRUD, and gamification (ADR 0006) | Extended project fields, home `gamification`, habits views, and Italian diagnostics |
 
 The storage module depends on the domain module (`EDGE-006`) for row-to-model types, and the HTTP service depends on auth, storage, domain, frontend, and quote (`EDGE-001` through `EDGE-005`).
 No other cross-module references exist in the Rust source; the reflexion check records zero absences and zero divergences.
@@ -47,9 +50,11 @@ The data formats are PostgreSQL rows mapped to camelCase JSON models with null o
 | ADR | Decision | Status |
 | --- | --- | --- |
 | [0001](adr/0001-rust-runtime-stack.md) | Use axum on Tokio with sqlx, bcrypt, jsonwebtoken, reqwest, and include_dir | accepted |
-| [0002](adr/0002-embed-original-frontend-assets.md) | Embed the original compiled frontend assets with `include_dir!` and reproduce Express MIME types | accepted |
+| [0002](adr/0002-embed-original-frontend-assets.md) | Embed the original compiled frontend assets with `include_dir!` and reproduce Express MIME types | superseded by 0005 |
 | [0003](adr/0003-preserve-route-order-and-diagnostics.md) | Reproduce route dispatch order, middleware gate, validation order, and exact diagnostics manually | accepted |
 | [0004](adr/0004-full-table-transactional-writes.md) | Keep full-table transactional persistence and explicit schema initialization | accepted |
+| [0005](adr/0005-leptos-wasm-frontend.md) | Replace the React bundle with a Rust/Leptos WASM frontend built by Trunk and embedded with `include_dir!` | accepted |
+| [0006](adr/0006-value-engine-and-gamification.md) | Rank projects by declared dollar value with urgency/effort tie-breakers, add system habits and gamification | accepted |
 
 ## Risks and gaps
 

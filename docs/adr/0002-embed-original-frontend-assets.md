@@ -1,6 +1,6 @@
 # 0002. Embed the original compiled frontend assets and reproduce Express MIME types
 
-- Status: accepted
+- Status: superseded by ADR 0005
 - Date: 2026-12-28
 - Items: C-006, REQ-064, REQ-065
 

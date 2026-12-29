@@ -16,6 +16,191 @@ pub const MONTH_NAMES: [&str; 12] = [
 pub const DAY_NAMES: [&str; 7] = ["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"];
 /// Default urgency threshold in days.
 pub const DEFAULT_URGENCY_THRESHOLD_DAYS: i32 = 2;
+/// Identifier of the derived habit "work on projects".
+pub const SYSTEM_HABIT_WORK: &str = "__work_on_projects__";
+/// Identifier of the derived habit "set goals".
+pub const SYSTEM_HABIT_GOALS: &str = "__set_goals__";
+/// Daily XP objective used by the gamification summary.
+pub const DAILY_XP_GOAL: i64 = 100;
+/// XP awarded for each completed step.
+pub const XP_PER_STEP: i64 = 10;
+/// XP awarded for each completed objective.
+pub const XP_PER_OBJECTIVE: i64 = 50;
+/// XP awarded for each archived project.
+pub const XP_PER_PROJECT: i64 = 200;
+/// XP awarded for each completed custom habit on a day.
+pub const XP_PER_HABIT: i64 = 5;
+
+/// XP and progress summary returned with the home payload.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Gamification {
+    /// Total experience points.
+    pub xp: i64,
+    /// Current level, starting at 1.
+    pub level: i64,
+    /// Italian title of the current level.
+    pub level_title: String,
+    /// XP accumulated inside the current level.
+    pub level_progress: i64,
+    /// XP span of the current level.
+    pub level_span: i64,
+    /// Total XP threshold of the current level.
+    pub level_start: i64,
+    /// Total XP threshold of the next level.
+    pub next_level_xp: i64,
+    /// XP earned today.
+    pub today_xp: i64,
+    /// Daily XP objective.
+    pub daily_xp_goal: i64,
+    /// Consecutive active days ending today.
+    pub day_streak: i64,
+    /// Completed steps.
+    pub steps_done: i64,
+    /// Completed objectives.
+    pub objectives_done: i64,
+    /// Archived projects.
+    pub projects_done: i64,
+    /// Custom habit checks logged.
+    pub habit_checks: i64,
+    /// Sum of declared values of archived projects.
+    pub value_unlocked: f64,
+    /// Sum of declared values of active projects.
+    pub value_active: f64,
+}
+
+/// Returns the two derived habits tracked automatically by Vector.
+pub fn system_habits() -> Vec<Habit> {
+    vec![
+        Habit {
+            id: SYSTEM_HABIT_WORK.to_string(),
+            name: "Avanza sui progetti".to_string(),
+        },
+        Habit {
+            id: SYSTEM_HABIT_GOALS.to_string(),
+            name: "Definisci obiettivi".to_string(),
+        },
+    ]
+}
+
+/// Returns true when the identifier belongs to a derived system habit.
+pub fn is_system_habit(habit_id: &str) -> bool {
+    habit_id == SYSTEM_HABIT_WORK || habit_id == SYSTEM_HABIT_GOALS
+}
+
+/// Returns the derived system habits followed by the user's custom habits.
+pub fn all_habits(config: &Config) -> Vec<Habit> {
+    let mut habits = system_habits();
+    habits.extend(config.habits.iter().cloned());
+    habits
+}
+
+/// Returns the declared dollar value or zero when not declared.
+pub fn project_value(project: &Project) -> f64 {
+    project
+        .value_dollars
+        .filter(|value| value.is_finite())
+        .unwrap_or(0.0)
+}
+
+fn effort_key(project: &Project) -> i32 {
+    project.value_effort.unwrap_or(3)
+}
+
+fn urgency_key(project: &Project) -> i32 {
+    project.value_urgency.unwrap_or(1)
+}
+
+/// Total order of the value engine: highest dollar value first, then highest
+/// urgency, then lowest effort, then the stored priority as final tie-break.
+pub fn compare_projects_by_value(left: &Project, right: &Project) -> std::cmp::Ordering {
+    project_value(right)
+        .partial_cmp(&project_value(left))
+        .unwrap_or(std::cmp::Ordering::Equal)
+        .then_with(|| urgency_key(right).cmp(&urgency_key(left)))
+        .then_with(|| effort_key(left).cmp(&effort_key(right)))
+        .then_with(|| left.priority.cmp(&right.priority))
+}
+
+/// Re-ranks projects by the value engine and assigns priorities from one.
+///
+/// Archived projects are kept after active ones in their existing order.
+pub fn recompute_priorities(projects: &mut [Project]) {
+    let mut active: Vec<usize> = projects
+        .iter()
+        .enumerate()
+        .filter(|(_, project)| project.archived != Some(true))
+        .map(|(index, _)| index)
+        .collect();
+    active.sort_by(|left, right| compare_projects_by_value(&projects[*left], &projects[*right]));
+    let archived: Vec<usize> = projects
+        .iter()
+        .enumerate()
+        .filter(|(_, project)| project.archived == Some(true))
+        .map(|(index, _)| index)
+        .collect();
+    for (rank, index) in active.into_iter().chain(archived).enumerate() {
+        projects[index].priority = rank as i32 + 1;
+    }
+}
+
+/// Returns the level threshold at which a level starts.
+pub fn level_threshold(level: i64) -> i64 {
+    let step = (level.max(1) - 1) as f64;
+    100 * (step * step) as i64
+}
+
+/// Maps total XP to level, title, and progress values.
+pub fn level_for_xp(xp: i64) -> (i64, &'static str, i64, i64) {
+    let xp = xp.max(0);
+    let mut level = 1i64;
+    while level_threshold(level + 1) <= xp {
+        level += 1;
+    }
+    let title = match level {
+        1 => "Novizio",
+        2..=3 => "Esploratore",
+        4..=5 => "Costruttore",
+        6..=7 => "Stratega",
+        8..=9 => "Maestro",
+        _ => "Leggenda",
+    };
+    (
+        level,
+        title,
+        level_threshold(level),
+        level_threshold(level + 1),
+    )
+}
+
+/// Counts the days with at least one project step or completed habit,
+/// walking back from today.
+pub fn activity_streak(log: &[LogEntry], today: &str) -> i64 {
+    let mut streak = 0;
+    let mut cursor = match parse_date(today) {
+        Some(date) => date,
+        None => return 0,
+    };
+    loop {
+        let date = ymd(cursor);
+        let active = get_entry(log, &date)
+            .map(|entry| {
+                entry
+                    .projects
+                    .values()
+                    .any(|project| !project.steps.is_empty())
+                    || entry.habits.values().any(|done| *done)
+            })
+            .unwrap_or(false);
+        if active {
+            streak += 1;
+            cursor -= Duration::days(1);
+        } else {
+            break;
+        }
+    }
+    streak
+}
 
 /// A project record. Optional fields are omitted when absent, as in JavaScript.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -33,7 +218,11 @@ pub struct Project {
     /// Optional description.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// Optional economic value score from 1 to 5.
+    /// Declared project value in dollars. Projects with higher value are
+    /// ranked first by the value engine.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value_dollars: Option<f64>,
+    /// Legacy optional economic value score from 1 to 5.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value_economic: Option<i32>,
     /// Optional opportunity score from 1 to 5.
@@ -403,7 +592,10 @@ pub fn parse_bulk_steps(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Returns active projects ordered by priority.
+/// Returns active projects with a backlog ordered by the value engine.
+///
+/// The name is kept for compatibility with the original route contract; the
+/// ordering itself is the dollar-value ranking (highest value first).
 pub fn active_projects_by_priority<'a>(config: &'a Config, steps: &[Step]) -> Vec<&'a Project> {
     let mut active: Vec<&Project> = config
         .projects
@@ -412,7 +604,7 @@ pub fn active_projects_by_priority<'a>(config: &'a Config, steps: &[Step]) -> Ve
             project.archived != Some(true) && steps.iter().any(|step| step.project_id == project.id)
         })
         .collect();
-    active.sort_by_key(|project| project.priority);
+    active.sort_by(|left, right| compare_projects_by_value(left, right));
     active
 }
 
@@ -524,12 +716,17 @@ pub fn habit_streak(log: &[LogEntry], habit_id: &str, today: &str) -> i64 {
     streak
 }
 
-/// Builds the set of done dates for each habit.
-pub fn build_habit_done_map(config: &Config, log: &[LogEntry]) -> HashMap<String, HashSet<String>> {
-    let mut map: HashMap<String, HashSet<String>> = config
-        .habits
-        .iter()
-        .map(|habit| (habit.id.clone(), HashSet::new()))
+/// Builds the set of done dates for every habit, including the derived system
+/// habits: advancing projects is done on days with a logged project step and
+/// setting goals is done on days when an objective was created.
+pub fn build_habit_done_map(
+    config: &Config,
+    log: &[LogEntry],
+    objectives: &[Objective],
+) -> HashMap<String, HashSet<String>> {
+    let mut map: HashMap<String, HashSet<String>> = all_habits(config)
+        .into_iter()
+        .map(|habit| (habit.id, HashSet::new()))
         .collect();
     for entry in log {
         for habit in &config.habits {
@@ -538,6 +735,22 @@ pub fn build_habit_done_map(config: &Config, log: &[LogEntry]) -> HashMap<String
                     .or_default()
                     .insert(entry.date.clone());
             }
+        }
+        if entry
+            .projects
+            .values()
+            .any(|project| !project.steps.is_empty())
+        {
+            map.entry(SYSTEM_HABIT_WORK.to_string())
+                .or_default()
+                .insert(entry.date.clone());
+        }
+    }
+    for objective in objectives {
+        if let Some(date) = objective.created_at.get(..10) {
+            map.entry(SYSTEM_HABIT_GOALS.to_string())
+                .or_default()
+                .insert(date.to_string());
         }
     }
     map
@@ -792,18 +1005,147 @@ pub fn build_home_data(
             .then_with(|| left.project.priority.cmp(&right.project.priority))
     });
 
-    let habits_status = config
-        .habits
-        .iter()
-        .map(|habit| HabitStatus {
-            habit: habit.clone(),
-            done_today: today_entry
-                .and_then(|entry| entry.habits.get(&habit.id).copied())
-                .unwrap_or(false),
-            streak: habit_streak(log, &habit.id, today),
+    let done_map = build_habit_done_map(config, log, objectives);
+    let habits_status = all_habits(config)
+        .into_iter()
+        .map(|habit| {
+            let done_today = done_map
+                .get(&habit.id)
+                .map(|dates| dates.contains(today))
+                .unwrap_or(false);
+            HabitStatus {
+                habit: habit.clone(),
+                done_today,
+                streak: streak_from_done_map(&done_map, &habit.id, today),
+            }
         })
         .collect();
     (actions, habits_status)
+}
+
+/// Computes a streak directly from a precomputed done-date map.
+pub fn streak_from_done_map(
+    done_map: &HashMap<String, HashSet<String>>,
+    habit_id: &str,
+    today: &str,
+) -> i64 {
+    let Some(dates) = done_map.get(habit_id) else {
+        return 0;
+    };
+    let mut streak = 0;
+    let mut cursor = match parse_date(today) {
+        Some(date) => date,
+        None => return 0,
+    };
+    loop {
+        let date = ymd(cursor);
+        if dates.contains(&date) {
+            streak += 1;
+            cursor -= Duration::days(1);
+        } else {
+            break;
+        }
+    }
+    streak
+}
+
+/// Computes the gamification summary from stored work data.
+pub fn build_gamification(
+    config: &Config,
+    log: &[LogEntry],
+    steps: &[Step],
+    objectives: &[Objective],
+    today: &str,
+) -> Gamification {
+    let steps_done = steps.iter().filter(|step| step.done).count() as i64;
+    let objectives_done = objectives
+        .iter()
+        .filter(|objective| objective.completed)
+        .count() as i64;
+    let projects_done = config
+        .projects
+        .iter()
+        .filter(|project| project.archived == Some(true))
+        .count() as i64;
+    let habit_checks: i64 = log
+        .iter()
+        .map(|entry| {
+            config
+                .habits
+                .iter()
+                .filter(|habit| entry.habits.get(&habit.id).copied().unwrap_or(false))
+                .count() as i64
+        })
+        .sum();
+    let xp = steps_done * XP_PER_STEP
+        + objectives_done * XP_PER_OBJECTIVE
+        + projects_done * XP_PER_PROJECT
+        + habit_checks * XP_PER_HABIT;
+    let (level, title, level_start, next_level_xp) = level_for_xp(xp);
+    let level_span = (next_level_xp - level_start).max(1);
+    let level_progress = xp - level_start;
+
+    let today_xp = get_entry(log, today)
+        .map(|entry| {
+            let steps_xp = entry
+                .projects
+                .values()
+                .map(|project| project.steps.len() as i64)
+                .sum::<i64>()
+                * XP_PER_STEP;
+            let habits_xp = config
+                .habits
+                .iter()
+                .filter(|habit| entry.habits.get(&habit.id).copied().unwrap_or(false))
+                .count() as i64
+                * XP_PER_HABIT;
+            steps_xp + habits_xp
+        })
+        .unwrap_or(0)
+        + objectives
+            .iter()
+            .filter(|objective| {
+                objective.completed
+                    && objective
+                        .completed_at
+                        .as_deref()
+                        .and_then(|value| value.get(..10))
+                        .is_some_and(|date| date == today)
+            })
+            .count() as i64
+            * XP_PER_OBJECTIVE;
+
+    let value_unlocked: f64 = config
+        .projects
+        .iter()
+        .filter(|project| project.archived == Some(true))
+        .map(project_value)
+        .sum();
+    let value_active: f64 = config
+        .projects
+        .iter()
+        .filter(|project| project.archived != Some(true))
+        .map(project_value)
+        .sum();
+
+    Gamification {
+        xp,
+        level,
+        level_title: title.to_string(),
+        level_progress,
+        level_span,
+        level_start,
+        next_level_xp,
+        today_xp,
+        daily_xp_goal: DAILY_XP_GOAL,
+        day_streak: activity_streak(log, today),
+        steps_done,
+        objectives_done,
+        projects_done,
+        habit_checks,
+        value_unlocked,
+        value_active,
+    }
 }
 
 #[cfg(test)]
@@ -894,5 +1236,140 @@ mod tests {
         assert_eq!(columns[0].label, "1-6");
         assert_eq!(columns[4].label, "28-31");
         assert_eq!(rows[0].cells[0].title, "1/6 giorni");
+    }
+
+    fn project(id: &str, priority: i32, value: Option<f64>, urgency: Option<i32>) -> Project {
+        Project {
+            id: id.into(),
+            name: id.into(),
+            priority,
+            archived: None,
+            description: None,
+            value_dollars: value,
+            value_economic: None,
+            value_opportunity: None,
+            value_urgency: urgency,
+            value_effort: None,
+        }
+    }
+
+    #[test]
+    fn ranks_projects_by_dollar_value_and_tie_breakers() {
+        let mut projects = vec![
+            project("low", 1, Some(500.0), Some(5)),
+            project("unvalued", 2, None, Some(5)),
+            project("high", 3, Some(5_000.0), Some(1)),
+            project("same-low-effort", 4, Some(1_000.0), Some(3)),
+            project("same-urgent", 5, Some(1_000.0), Some(5)),
+        ];
+        recompute_priorities(&mut projects);
+        let priority_of = |id: &str| {
+            projects
+                .iter()
+                .find(|project| project.id == id)
+                .map(|project| project.priority)
+                .unwrap_or(0)
+        };
+        assert_eq!(priority_of("high"), 1);
+        assert_eq!(priority_of("same-urgent"), 2);
+        assert_eq!(priority_of("same-low-effort"), 3);
+        assert_eq!(priority_of("low"), 4);
+        assert_eq!(priority_of("unvalued"), 5);
+    }
+
+    #[test]
+    fn system_habits_derive_from_project_steps_and_new_objectives() {
+        let config = Config {
+            urgency_threshold_days: 2,
+            enforce_priority_order: true,
+            limit_daily_tasks_by_priority: true,
+            projects: Vec::new(),
+            habits: vec![Habit {
+                id: "h1".into(),
+                name: "Lettura".into(),
+            }],
+        };
+        let mut log = vec![
+            LogEntry {
+                date: "2026-12-27".into(),
+                projects: HashMap::from([(
+                    "p1".to_string(),
+                    ProjectLog {
+                        steps: vec![LoggedStep {
+                            step_id: "s1".into(),
+                            minutes: 0,
+                        }],
+                    },
+                )]),
+                habits: HashMap::from([("h1".to_string(), true)]),
+            },
+            LogEntry::empty("2026-12-28"),
+        ];
+        log[1].habits.insert("h1".into(), true);
+        let objectives = vec![Objective {
+            id: "o1".into(),
+            project_id: "p1".into(),
+            goal: "Demo".into(),
+            outcome: "".into(),
+            priority: 1,
+            completed: false,
+            completed_at: None,
+            created_at: "2026-12-28T09:15:00.000Z".into(),
+        }];
+        let map = build_habit_done_map(&config, &log, &objectives);
+        assert!(map[SYSTEM_HABIT_WORK].contains("2026-12-27"));
+        assert!(!map[SYSTEM_HABIT_WORK].contains("2026-12-28"));
+        assert!(map[SYSTEM_HABIT_GOALS].contains("2026-12-28"));
+        assert_eq!(streak_from_done_map(&map, "h1", "2026-12-28"), 2);
+        assert_eq!(all_habits(&config).len(), 3);
+    }
+
+    #[test]
+    fn computes_levels_and_gamification() {
+        assert_eq!(level_for_xp(0).0, 1);
+        assert_eq!(level_for_xp(99).0, 1);
+        assert_eq!(level_for_xp(100).0, 2);
+        assert_eq!(level_for_xp(400).0, 3);
+        assert_eq!(level_for_xp(900).1, "Costruttore");
+
+        let config = Config {
+            urgency_threshold_days: 2,
+            enforce_priority_order: true,
+            limit_daily_tasks_by_priority: true,
+            projects: vec![project("p1", 1, Some(1_200.0), Some(3))],
+            habits: vec![Habit {
+                id: "h1".into(),
+                name: "Sport".into(),
+            }],
+        };
+        let mut log = vec![LogEntry {
+            date: "2026-12-28".into(),
+            projects: HashMap::from([(
+                "p1".to_string(),
+                ProjectLog {
+                    steps: vec![LoggedStep {
+                        step_id: "s1".into(),
+                        minutes: 0,
+                    }],
+                },
+            )]),
+            habits: HashMap::from([("h1".to_string(), true)]),
+        }];
+        log[0].date = "2026-12-28".into();
+        let steps = vec![Step {
+            id: "s1".into(),
+            project_id: "p1".into(),
+            objective_id: None,
+            text: "Fare".into(),
+            done: true,
+            completed_at: Some("2026-12-28T10:00:00.000Z".into()),
+            created_at: "2026-12-28T09:00:00.000Z".into(),
+        }];
+        let game = build_gamification(&config, &log, &steps, &[], "2026-12-28");
+        assert_eq!(game.xp, 15);
+        assert_eq!(game.today_xp, 15);
+        assert_eq!(game.day_streak, 1);
+        assert_eq!(game.value_active, 1_200.0);
+        assert_eq!(game.value_unlocked, 0.0);
     }
 }

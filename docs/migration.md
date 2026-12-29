@@ -10,7 +10,7 @@ Build and install the binary from the repository root:
 cargo install --locked --path .
 ```
 
-The original required Node.js and `npm install`. The Rust binary is self-contained, including the compiled frontend assets, and only needs a reachable PostgreSQL database.
+The original required Node.js and `npm install`. The Rust binary is self-contained, including the embedded Leptos/WASM frontend bundle, and only needs a reachable PostgreSQL database. Frontend source changes are built separately with Trunk; see the README development section.
 
 ## Executable names
 

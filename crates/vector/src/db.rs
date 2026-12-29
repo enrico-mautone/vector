@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS projects (
   priority integer NOT NULL,
   archived boolean NOT NULL DEFAULT false,
   description text,
+  value_dollars double precision,
   value_economic integer,
   value_opportunity integer,
   value_urgency integer,
@@ -78,6 +79,19 @@ FROM (SELECT id, row_number() OVER (ORDER BY created_at) AS rn FROM steps) sub
 WHERE steps.id = sub.id AND steps.position IS NULL;
 "#;
 
+const PROJECTS_VALUE_ALTER_SQL: &str =
+    "ALTER TABLE projects ADD COLUMN IF NOT EXISTS value_dollars double precision;";
+
+const PROJECTS_VALUE_BACKFILL_SQL: &str = r#"
+UPDATE projects
+SET value_dollars = ROUND(
+  (COALESCE(value_economic, 0) + COALESCE(value_opportunity, 0) + COALESCE(value_urgency, 0))
+  * 100.0 / GREATEST(COALESCE(value_effort, 1), 1)
+)
+WHERE value_dollars IS NULL
+  AND (value_economic IS NOT NULL OR value_opportunity IS NOT NULL OR value_urgency IS NOT NULL);
+"#;
+
 /// Removes libpq options that the Rust driver does not implement.
 ///
 /// The original connection string uses `channel_binding=require`. TLS
@@ -108,6 +122,12 @@ pub async fn init_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
     sqlx::raw_sql(SCHEMA_SQL).execute(pool).await?;
     sqlx::raw_sql(STEPS_ALTER_SQL).execute(pool).await?;
     sqlx::raw_sql(STEPS_BACKFILL_SQL).execute(pool).await?;
+    sqlx::raw_sql(PROJECTS_VALUE_ALTER_SQL)
+        .execute(pool)
+        .await?;
+    sqlx::raw_sql(PROJECTS_VALUE_BACKFILL_SQL)
+        .execute(pool)
+        .await?;
     Ok(())
 }
 
@@ -173,6 +193,7 @@ fn project_row_to_domain(row: &sqlx::postgres::PgRow) -> Project {
         priority: row.get("priority"),
         archived: if archived { Some(true) } else { None },
         description: row.get("description"),
+        value_dollars: row.get("value_dollars"),
         value_economic: row.get("value_economic"),
         value_opportunity: row.get("value_opportunity"),
         value_urgency: row.get("value_urgency"),
@@ -253,13 +274,14 @@ pub async fn write_config(pool: &PgPool, config: &Config) -> Result<(), sqlx::Er
         .await?;
     for project in &config.projects {
         sqlx::query(
-            "INSERT INTO projects (id, name, priority, archived, description, value_economic, value_opportunity, value_urgency, value_effort)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+            "INSERT INTO projects (id, name, priority, archived, description, value_dollars, value_economic, value_opportunity, value_urgency, value_effort)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
              ON CONFLICT (id) DO UPDATE SET
                name = EXCLUDED.name,
                priority = EXCLUDED.priority,
                archived = EXCLUDED.archived,
                description = EXCLUDED.description,
+               value_dollars = EXCLUDED.value_dollars,
                value_economic = EXCLUDED.value_economic,
                value_opportunity = EXCLUDED.value_opportunity,
                value_urgency = EXCLUDED.value_urgency,
@@ -270,6 +292,7 @@ pub async fn write_config(pool: &PgPool, config: &Config) -> Result<(), sqlx::Er
         .bind(project.priority)
         .bind(project.archived == Some(true))
         .bind(&project.description)
+        .bind(project.value_dollars)
         .bind(project.value_economic)
         .bind(project.value_opportunity)
         .bind(project.value_urgency)
