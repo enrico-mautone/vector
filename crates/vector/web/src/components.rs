@@ -1,7 +1,10 @@
 //! Shared UI components.
 
 use crate::actions;
-use crate::api::{is_system_habit, system_habit_subtitle, ActionProject, HabitStatus, Project};
+use crate::api::{
+    is_system_habit, system_habit_subtitle, value_score, value_score_dollars, ActionProject,
+    HabitStatus, Project,
+};
 use crate::format;
 use crate::icons;
 use crate::state::{AppCtx, ConfirmAction, ConfirmTone, Modal};
@@ -177,13 +180,12 @@ pub fn ActionCard(action: ActionProject, blocking: Option<String>, index: usize)
     } else {
         tags.push_str(r#"<span class="badge badge-muted">Fuori classifica</span>"#);
     }
-    if value > 0.0 {
-        tags.push_str(&format!(
-            r#"<span class="badge badge-value">{} {}</span>"#,
-            icons::svg("dollar"),
-            format::esc(&format::fmt_money(value, true))
-        ));
-    }
+    tags.push_str(&value_rate_badge_html(
+        action.value_economic,
+        action.value_opportunity,
+        action.value_urgency,
+        action.value_effort,
+    ));
     if urgent {
         tags.push_str(&format!(
             r#"<span class="badge badge-warning">{} Da riprendere</span>"#,
@@ -258,7 +260,7 @@ pub fn ActionCard(action: ActionProject, blocking: Option<String>, index: usize)
     let mut meta = String::new();
     if value > 0.0 && rank.is_some() {
         meta.push_str(&format!(
-            r#"<span>{} {} di valore</span>"#,
+            r#"<span>{} {} valore effettivo</span>"#,
             icons::svg("dollar"),
             format::esc(&format::fmt_money(value, false))
         ));
@@ -528,20 +530,43 @@ pub fn EmptyState(
     }
 }
 
-pub fn value_badge_html(project: &Project) -> String {
-    let value = crate::api::project_value(project);
-    if value > 0.0 {
-        format!(
-            r#"<span class="badge badge-value">{} {}</span>"#,
-            icons::svg("dollar"),
-            format::esc(&format::fmt_money(value, false))
-        )
-    } else {
-        format!(
-            r#"<span class="badge badge-muted">{} Valore non dichiarato</span>"#,
-            icons::svg("dollar")
-        )
+pub fn value_rate_badge_html(
+    economic: Option<i32>,
+    opportunity: Option<i32>,
+    urgency: Option<i32>,
+    effort: Option<i32>,
+) -> String {
+    match value_score(economic, opportunity, urgency, effort) {
+        Some(score) => {
+            let rate = value_score_dollars(score);
+            let title = format!(
+                "Valore economico: {}/5 · Opportunità: {}/5 · Urgenza: {}/5 · Sforzo: {}/5 · Score: {:.1}",
+                economic.unwrap_or(0),
+                opportunity.unwrap_or(0),
+                urgency.unwrap_or(0),
+                effort.unwrap_or(0),
+                score
+            );
+            format!(
+                r#"<span class="badge badge-value" title="{}">{}</span>"#,
+                format::esc(&title),
+                "$".repeat(rate)
+            )
+        }
+        None => {
+            r#"<span class="badge badge-muted" title="Non ancora valutato">Non valutato</span>"#
+                .to_string()
+        }
     }
+}
+
+pub fn value_badge_html(project: &Project) -> String {
+    value_rate_badge_html(
+        project.value_economic,
+        project.value_opportunity,
+        project.value_urgency,
+        project.value_effort,
+    )
 }
 
 pub fn skeleton_home() -> AnyView {

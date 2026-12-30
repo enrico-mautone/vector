@@ -7,7 +7,7 @@ use crate::api::{self, ObjectiveWithSteps, ProjectWithObjectives, Step};
 use crate::components::{skeleton_projects, value_badge_html, EmptyState, Icon};
 use crate::format;
 use crate::icons;
-use crate::state::{AppCtx, ConfirmAction, ConfirmTone, Modal, ToastKind};
+use crate::state::{AppCtx, ConfirmAction, ConfirmTone, Modal, Route, ToastKind};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
@@ -205,6 +205,73 @@ pub fn ProjectsPage() -> impl IntoView {
 }
 
 #[component]
+pub fn ArchivedPage() -> impl IntoView {
+    let ctx = expect_context::<AppCtx>();
+
+    Effect::new(move |_| {
+        let _ = ctx.projects_tick.get();
+        if ctx.token.get_untracked().is_empty() {
+            return;
+        }
+        spawn_local(async move {
+            match api::fetch_projects().await {
+                Ok(list) => ctx.projects.set(Some(list)),
+                Err(error) => ctx.handle_error(error),
+            }
+        });
+    });
+
+    view! {
+        <div class="page-heading">
+            <div>
+                <h2>"Archiviati"</h2>
+                <p>"Progetti archiviati in sola lettura: qui restano visibili con il loro valore effettivo e i risultati raggiunti."</p>
+            </div>
+        </div>
+
+        {move || match ctx.projects.get() {
+            None => skeleton_projects(),
+            Some(list) => {
+                let archived: Vec<ProjectWithObjectives> = list
+                    .into_iter()
+                    .filter(|item| item.project.is_archived())
+                    .collect();
+                if archived.is_empty() {
+                    view! {
+                        <div class="card card-pad">
+                            <EmptyState
+                                icon_name="archive"
+                                title="Nessun progetto archiviato"
+                                text="Archivia un progetto dalla testata della pagina Progetti: lo ritroverai qui, in sola lettura."
+                            >
+                                <button
+                                    type="button"
+                                    class="btn btn-primary"
+                                    on:click=move |_| ctx.navigate(Route::Projects)
+                                >
+                                    <Icon name="folder"/>
+                                    "Vai ai progetti"
+                                </button>
+                            </EmptyState>
+                        </div>
+                    }
+                    .into_any()
+                } else {
+                    let cards = archived
+                        .iter()
+                        .enumerate()
+                        .map(|(index, item)| {
+                            view! { <ProjectCard project=item.clone() rank=None index=index/> }
+                        })
+                        .collect_view();
+                    view! { <div class="project-list">{cards}</div> }.into_any()
+                }
+            }
+        }}
+    }
+}
+
+#[component]
 fn ProjectCard(project: ProjectWithObjectives, rank: Option<usize>, index: usize) -> impl IntoView {
     let ctx = expect_context::<AppCtx>();
     let project_id = project.project.id.clone();
@@ -218,14 +285,19 @@ fn ProjectCard(project: ProjectWithObjectives, rank: Option<usize>, index: usize
     let (total, done, open, pct) = api::project_stats(&project);
     let objectives = project.objectives.clone();
     let objective_count = objectives.len();
-    let can_finish = !archived
-        && open == 0
-        && !objectives.is_empty()
-        && objectives
-            .iter()
-            .all(|objective| objective.objective.completed);
 
     let mut meta_html = value_badge_html(&project.project);
+    let effective_value = project
+        .project
+        .value_dollars
+        .filter(|value| value.is_finite() && *value > 0.0);
+    if let Some(value) = effective_value {
+        meta_html.push_str(&format!(
+            r#"<span class="badge badge-muted">{} Valore effettivo {}</span>"#,
+            icons::svg("dollar"),
+            format::esc(&format::fmt_money(value, false))
+        ));
+    }
     if archived {
         meta_html.push_str(&format!(
             r#"<span class="badge badge-muted">{} Archiviato</span>"#,
@@ -326,18 +398,29 @@ fn ProjectCard(project: ProjectWithObjectives, rank: Option<usize>, index: usize
         .into_any(),
     };
 
-    let finish_title = if archived {
-        "Progetto archiviato".to_string()
-    } else if open > 0 {
-        "Completa prima tutti i task aperti.".to_string()
-    } else if objectives.is_empty() {
-        "Aggiungi almeno un obiettivo prima di archiviare.".to_string()
-    } else if !can_finish {
-        "Completa tutti gli obiettivi prima di archiviare.".to_string()
-    } else {
-        "Archivia il progetto e incassa +200 XP".to_string()
-    };
     let archived_value = api::project_value(&project.project);
+    let archive_click = {
+        let id = project_id.clone();
+        let name = project_name.clone();
+        let value = archived_value;
+        move |ev: leptos::ev::MouseEvent| {
+            ev.stop_propagation();
+            let value_text = if value > 0.0 {
+                format!(" e sbloccherai {}.", format::fmt_money(value, false))
+            } else {
+                ".".to_string()
+            };
+            ctx.confirm(
+                "Archiviare il progetto?",
+                format!(
+                    "\"{name}\" verrà archiviato e spostato in Archiviati: incasserai +200 XP{value_text}"
+                ),
+                "Archivia progetto",
+                ConfirmTone::Primary,
+                ConfirmAction::FinishProject(id.clone()),
+            );
+        }
+    };
 
     view! {
         <article
@@ -368,6 +451,15 @@ fn ProjectCard(project: ProjectWithObjectives, rank: Option<usize>, index: usize
                         <button
                             type="button"
                             class="icon-btn"
+                            title="Archivia progetto e sposta in Archiviati"
+                            aria-label="Archivia progetto"
+                            on:click=archive_click
+                        >
+                            <Icon name="archive"/>
+                        </button>
+                        <button
+                            type="button"
+                            class="icon-btn"
                             title="Modifica progetto"
                             aria-label="Modifica progetto"
                             on:click=edit_click
@@ -383,11 +475,8 @@ fn ProjectCard(project: ProjectWithObjectives, rank: Option<usize>, index: usize
             <Show when=is_open.clone()>
                 <ProjectBody
                     project_id=project_id.clone()
-                    project_name=project_name.clone()
                     objectives=objectives.clone()
                     read_only=read_only
-                    can_finish=can_finish
-                    finish_title=finish_title.clone()
                     value=archived_value
                 />
             </Show>
@@ -398,11 +487,8 @@ fn ProjectCard(project: ProjectWithObjectives, rank: Option<usize>, index: usize
 #[component]
 fn ProjectBody(
     project_id: String,
-    project_name: String,
     objectives: Vec<ObjectiveWithSteps>,
     read_only: bool,
-    can_finish: bool,
-    finish_title: String,
     value: f64,
 ) -> impl IntoView {
     let ctx = expect_context::<AppCtx>();
@@ -419,28 +505,6 @@ fn ProjectBody(
             )
         })
         .collect();
-
-    let finish_click = {
-        let id = project_id.clone();
-        let name = project_name.clone();
-        move |_: leptos::ev::MouseEvent| {
-            if !can_finish {
-                return;
-            }
-            let value_text = if value > 0.0 {
-                format!(" e sbloccherai {}.", format::fmt_money(value, false))
-            } else {
-                ".".to_string()
-            };
-            ctx.confirm(
-                "Archiviare il progetto?",
-                format!("\"{name}\" verrà archiviato: incasserai +200 XP{value_text}"),
-                "Archivia progetto",
-                ConfirmTone::Primary,
-                ConfirmAction::FinishProject(id.clone()),
-            );
-        }
-    };
 
     let add_objective = {
         let id = project_id.clone();
@@ -494,7 +558,6 @@ fn ProjectBody(
     };
 
     let body_actions = (!read_only).then(|| {
-        let finish_title = finish_title.clone();
         let add_objective = add_objective.clone();
         view! {
             <div class="project-body-actions">
@@ -503,17 +566,6 @@ fn ProjectBody(
                     "Obiettivi e task"
                 </div>
                 <div class="action-actions">
-                    <button
-                        type="button"
-                        class="btn btn-success btn-sm"
-                        disabled=!can_finish
-                        title=finish_title
-                        on:click=finish_click
-                    >
-                        <Icon name="archive"/>
-                        "Archivia progetto"
-                        <span class="btn-xp">"+200 XP"</span>
-                    </button>
                     <button type="button" class="btn btn-secondary btn-sm" on:click=add_objective>
                         <Icon name="plus"/>
                         "Aggiungi obiettivo"

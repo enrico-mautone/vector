@@ -12,14 +12,14 @@
     <link rel="stylesheet" href="/styles-d70cc3fd6f896a62.css" integrity="sha384-gg8IM/ry1OgupCao8Myjxl06WIpncPme5YiHH9+xH8wYzQE7c6ItVeH1bTRfvKP/"/>
     
 <script type="module">
-import init, * as bindings from '/vector-web-8c583a6423ba6563.js';
+import init, * as bindings from '/vector-web-9d976e54d57dd765.js';
 
 window.wasmBindings = bindings;
 
 let wasm;
 try {
 
-    wasm = await init({ module_or_path: '/vector-web-0546e91e05b03dfa_bg.wasm' });
+    wasm = await init({ module_or_path: '/vector-web-898a20d979d6e880_bg.wasm' });
 } catch (error) {
     dispatchEvent(new CustomEvent("TrunkApplicationStartupFailed", {detail: {error}}));
     throw error;
@@ -42,7 +42,7 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
         } catch (e) {}
       })();
     </script>
-  <link rel="modulepreload" href="/vector-web-8c583a6423ba6563.js" crossorigin="anonymous" integrity="sha384-05saOFf7asgQiDeoSXsiCsBRz0sTuyTry/UwQ6+81+WkXkZDc0g8rh7ziqgGgt37"><link rel="preload" href="/vector-web-0546e91e05b03dfa_bg.wasm" crossorigin="anonymous" integrity="sha384-r2AfK+/obPsDnlL/mOA95GaTK+tSKue1nrFzAaRHmzrD5lWAu+XZIRVVziUt6JT3" as="fetch" type="application/wasm"></head>
+  <link rel="modulepreload" href="/vector-web-9d976e54d57dd765.js" crossorigin="anonymous" integrity="sha384-aCgHGPT13ZcPGBv+pODXqvtBgi/+henSzjyJPT7aI6/K4froRoQ8eHP7NiQ8Rj7j"><link rel="preload" href="/vector-web-898a20d979d6e880_bg.wasm" crossorigin="anonymous" integrity="sha384-sSjcFGHzrYylBEcZ1e7Y8ubQuUCuqR9zSaScPN4oriVJNE9+U03Pwpb8kM6yiIWN" as="fetch" type="application/wasm"></head>
   <body>
     <div id="app"></div>
     <div class="boot-screen" id="boot-screen">

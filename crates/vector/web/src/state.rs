@@ -15,6 +15,7 @@ pub enum Route {
     Home,
     Projects,
     Habits,
+    Archived,
     Settings,
 }
 
@@ -24,6 +25,7 @@ impl Route {
         match trimmed {
             "/projects" => Route::Projects,
             "/habits" => Route::Habits,
+            "/archived" => Route::Archived,
             "/settings" => Route::Settings,
             _ => Route::Home,
         }
@@ -34,6 +36,7 @@ impl Route {
             Route::Home => "/",
             Route::Projects => "/projects",
             Route::Habits => "/habits",
+            Route::Archived => "/archived",
             Route::Settings => "/settings",
         }
     }
@@ -43,6 +46,7 @@ impl Route {
             Route::Home => "Oggi",
             Route::Projects => "Progetti",
             Route::Habits => "Abitudini",
+            Route::Archived => "Archiviati",
             Route::Settings => "Impostazioni",
         }
     }

@@ -387,11 +387,10 @@ async fn complete_step(State(state): State<AppState>, body: Bytes) -> Response {
 async fn finish_project(State(state): State<AppState>, body: Bytes) -> Response {
     let body = parse_body(&body);
     let project_id = string_field(&body, "projectId");
-    let (mut config, steps) =
-        match tokio::try_join!(db::read_config(&state.pool), db::read_steps(&state.pool)) {
-            Ok(values) => values,
-            Err(error) => return db_error(error),
-        };
+    let mut config = match db::read_config(&state.pool).await {
+        Ok(config) => config,
+        Err(error) => return db_error(error),
+    };
     let Some(project) = config
         .projects
         .iter_mut()
@@ -399,15 +398,6 @@ async fn finish_project(State(state): State<AppState>, body: Bytes) -> Response 
     else {
         return message_error(StatusCode::NOT_FOUND, "Progetto non trovato.");
     };
-    let has_open_step = steps
-        .iter()
-        .any(|step| Some(step.project_id.as_str()) == project_id.as_deref() && !step.done);
-    if has_open_step {
-        return message_error(
-            StatusCode::BAD_REQUEST,
-            "Il progetto ha ancora step aperti.",
-        );
-    }
     project.archived = Some(true);
     domain::recompute_priorities(&mut config.projects);
     if let Err(error) = db::write_config(&state.pool, &config).await {
@@ -978,6 +968,9 @@ fn parse_dollar_value(value: Option<&Value>) -> Option<f64> {
         Some(Value::Number(number)) => number.as_f64()?,
         Some(Value::String(text)) => {
             let trimmed = text.trim().replace(['$', ' '], "");
+            if trimmed.is_empty() {
+                return None;
+            }
             let cleaned = if trimmed.contains(',') && !trimmed.contains('.') {
                 trimmed.replace(',', ".")
             } else {
@@ -994,6 +987,23 @@ fn parse_dollar_value(value: Option<&Value>) -> Option<f64> {
     }
 }
 
+/// Parses an optional effective dollar value. Missing or empty clears it.
+fn parse_optional_dollar_value(value: Option<&Value>) -> Result<Option<f64>, ()> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) if text.trim().is_empty() => Ok(None),
+        Some(Value::String(text))
+            if text
+                .trim()
+                .chars()
+                .all(|ch| ch == '$' || ch.is_whitespace()) =>
+        {
+            Ok(None)
+        }
+        other => parse_dollar_value(other).map(Some).ok_or(()),
+    }
+}
+
 async fn add_project(State(state): State<AppState>, body: Bytes) -> Response {
     let body = parse_body(&body);
     let name = string_field(&body, "name");
@@ -1004,8 +1014,9 @@ async fn add_project(State(state): State<AppState>, body: Bytes) -> Response {
     else {
         return message_error(StatusCode::BAD_REQUEST, "Nome progetto mancante.");
     };
-    let Some(value_dollars) = parse_dollar_value(body.get("valueDollars")) else {
-        return message_error(StatusCode::BAD_REQUEST, "Valore del progetto mancante.");
+    let value_dollars = match parse_optional_dollar_value(body.get("valueDollars")) {
+        Ok(value) => value,
+        Err(()) => return message_error(StatusCode::BAD_REQUEST, "Valore del progetto mancante."),
     };
     let description = string_field(&body, "description")
         .map(|value| value.trim().to_string())
@@ -1027,9 +1038,9 @@ async fn add_project(State(state): State<AppState>, body: Bytes) -> Response {
         priority: max_priority + 1,
         archived: None,
         description,
-        value_dollars: Some(value_dollars),
-        value_economic: None,
-        value_opportunity: None,
+        value_dollars,
+        value_economic: clamp15(body.get("valueEconomic")),
+        value_opportunity: clamp15(body.get("valueOpportunity")),
         value_urgency: clamp15(body.get("valueUrgency")),
         value_effort: clamp15(body.get("valueEffort")),
     };
@@ -1136,11 +1147,13 @@ async fn edit_project(
     } else {
         Some(trimmed_description)
     };
-    if let Some(raw_value) = body.get("valueDollars") {
-        let Some(value_dollars) = parse_dollar_value(Some(raw_value)) else {
-            return message_error(StatusCode::BAD_REQUEST, "Valore del progetto mancante.");
-        };
-        project.value_dollars = Some(value_dollars);
+    if body.get("valueDollars").is_some() {
+        match parse_optional_dollar_value(body.get("valueDollars")) {
+            Ok(value_dollars) => project.value_dollars = value_dollars,
+            Err(()) => {
+                return message_error(StatusCode::BAD_REQUEST, "Valore del progetto mancante.")
+            }
+        }
     }
     project.value_economic = clamp15(body.get("valueEconomic"));
     project.value_opportunity = clamp15(body.get("valueOpportunity"));

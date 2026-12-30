@@ -221,6 +221,20 @@ fn ProjectModal(project_id: Option<String>) -> impl IntoView {
             .map(format::plain_money)
             .unwrap_or_default(),
     );
+    let economic = RwSignal::new(
+        existing
+            .as_ref()
+            .and_then(|project| project.value_economic)
+            .unwrap_or(3)
+            .clamp(1, 5),
+    );
+    let opportunity = RwSignal::new(
+        existing
+            .as_ref()
+            .and_then(|project| project.value_opportunity)
+            .unwrap_or(3)
+            .clamp(1, 5),
+    );
     let urgency = RwSignal::new(
         existing
             .as_ref()
@@ -257,6 +271,8 @@ fn ProjectModal(project_id: Option<String>) -> impl IntoView {
                                 .map(format::plain_money)
                                 .unwrap_or_default(),
                         );
+                        economic.set(project.value_economic.unwrap_or(3).clamp(1, 5));
+                        opportunity.set(project.value_opportunity.unwrap_or(3).clamp(1, 5));
                         urgency.set(project.value_urgency.unwrap_or(3).clamp(1, 5));
                         effort.set(project.value_effort.unwrap_or(3).clamp(1, 5));
                     }
@@ -273,9 +289,9 @@ fn ProjectModal(project_id: Option<String>) -> impl IntoView {
         "Nuovo progetto"
     };
     let sub = if is_edit {
-        "Aggiorna valore e parametri: la classifica si ricalcola subito."
+        "Aggiorna valore effettivo e parametri: la classifica si ricalcola subito."
     } else {
-        "Dichiara quanto vale in dollari: entrerà subito in classifica."
+        "Dichiara valore effettivo e parametri: entrerà subito in classifica."
     };
     let edit_id_rank = project_id.clone();
     let edit_id_submit = project_id.clone();
@@ -290,9 +306,17 @@ fn ProjectModal(project_id: Option<String>) -> impl IntoView {
             error.set(Some("Nome progetto mancante.".to_string()));
             return;
         }
-        let Some(value) = format::parse_dollar(&value_raw.get_untracked()) else {
-            error.set(Some("Valore del progetto mancante.".to_string()));
-            return;
+        let raw_value = value_raw.get_untracked();
+        let value = if raw_value.trim().is_empty() {
+            None
+        } else {
+            match format::parse_dollar(&raw_value) {
+                Some(parsed) => Some(parsed),
+                None => {
+                    error.set(Some("Valore del progetto non valido.".to_string()));
+                    return;
+                }
+            }
         };
         error.set(None);
         pending.set(true);
@@ -300,6 +324,8 @@ fn ProjectModal(project_id: Option<String>) -> impl IntoView {
             "name": trimmed_name,
             "description": description.get_untracked().trim().to_string(),
             "valueDollars": value,
+            "valueEconomic": economic.get_untracked(),
+            "valueOpportunity": opportunity.get_untracked(),
             "valueUrgency": urgency.get_untracked(),
             "valueEffort": effort.get_untracked(),
         });
@@ -351,8 +377,7 @@ fn ProjectModal(project_id: Option<String>) -> impl IntoView {
 
                     <div class="field">
                         <label class="label" for="project-value">
-                            "Valore del progetto (USD) "
-                            <span class="req">"*"</span>
+                            "Valore effettivo (USD)"
                         </label>
                         <input
                             id="project-value"
@@ -363,17 +388,43 @@ fn ProjectModal(project_id: Option<String>) -> impl IntoView {
                             on:input=move |ev| value_raw.set(event_target_value(&ev))
                         />
                         <span class="hint">
-                            "Quanto vale davvero per te questo progetto, espresso in dollari. I progetti con valore più alto vanno fatti prima."
+                            "Quanto vale davvero per te questo progetto, espresso in dollari. Può essere anche vuoto. I progetti con valore più alto vanno fatti prima."
                         </span>
                     </div>
 
                     <div class="value-preview">
-                        <span>"Valore dichiarato"</span>
+                        <span>"Valore Effettivo"</span>
                         <strong>
                             {move || {
-                                format::parse_dollar(&value_raw.get())
-                                    .map(|value| format::fmt_money(value, false))
-                                    .unwrap_or_else(|| "—".to_string())
+                                let raw = value_raw.get();
+                                if raw.trim().is_empty() {
+                                    "—".to_string()
+                                } else {
+                                    format::parse_dollar(&raw)
+                                        .map(|value| format::fmt_money(value, false))
+                                        .unwrap_or_else(|| "—".to_string())
+                                }
+                            }}
+                        </strong>
+                    </div>
+                    <div class="value-preview">
+                        <span>"Valore economico"</span>
+                        <strong>
+                            {move || {
+                                let scores = (
+                                    Some(economic.get()),
+                                    Some(opportunity.get()),
+                                    Some(urgency.get()),
+                                    Some(effort.get()),
+                                );
+                                match api::value_score(scores.0, scores.1, scores.2, scores.3) {
+                                    Some(score) => format!(
+                                        "{} · score {:.1}",
+                                        "$".repeat(api::value_score_dollars(score)),
+                                        score
+                                    ),
+                                    None => "—".to_string(),
+                                }
                             }}
                         </strong>
                     </div>
@@ -381,13 +432,18 @@ fn ProjectModal(project_id: Option<String>) -> impl IntoView {
                         <span>"Posizione stimata in classifica"</span>
                         <span class="rank-preview">
                             {move || {
-                                let Some(value) = format::parse_dollar(&value_raw.get()) else {
-                                    return "—".to_string();
+                                let raw = value_raw.get();
+                                let value = if raw.trim().is_empty() {
+                                    None
+                                } else {
+                                    format::parse_dollar(&raw)
                                 };
                                 let draft = Project {
                                     id: "__draft__".to_string(),
                                     name: name.get(),
-                                    value_dollars: Some(value),
+                                    value_dollars: value,
+                                    value_economic: Some(economic.get()),
+                                    value_opportunity: Some(opportunity.get()),
                                     value_urgency: Some(urgency.get()),
                                     value_effort: Some(effort.get()),
                                     ..Default::default()
@@ -421,13 +477,23 @@ fn ProjectModal(project_id: Option<String>) -> impl IntoView {
 
                     <div class="form-grid two">
                         <ScorePicker
+                            label="Valore economico"
+                            hint="1 = nessun impatto economico · 5 = impatto diretto e rilevante"
+                            value=economic
+                        />
+                        <ScorePicker
+                            label="Opportunità"
+                            hint="1 = nessuna nuova opportunità · 5 = apre opportunità significative"
+                            value=opportunity
+                        />
+                        <ScorePicker
                             label="Urgenza"
-                            hint="1 = può aspettare · 5 = scadenza imminente"
+                            hint="1 = nessuna scadenza · 5 = urgente/bloccante ora"
                             value=urgency
                         />
                         <ScorePicker
                             label="Sforzo"
-                            hint="1 = sforzo minimo · 5 = molto impegnativo"
+                            hint="1 = poche ore · 5 = mesi di lavoro"
                             value=effort
                         />
                     </div>

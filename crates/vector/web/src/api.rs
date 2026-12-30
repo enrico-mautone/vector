@@ -231,6 +231,10 @@ pub struct ActionProject {
     #[serde(default)]
     pub value_dollars: Option<f64>,
     #[serde(default)]
+    pub value_economic: Option<i32>,
+    #[serde(default)]
+    pub value_opportunity: Option<i32>,
+    #[serde(default)]
     pub value_urgency: Option<i32>,
     #[serde(default)]
     pub value_effort: Option<i32>,
@@ -760,6 +764,35 @@ pub fn project_value(project: &Project) -> f64 {
         .value_dollars
         .filter(|value| value.is_finite() && *value > 0.0)
         .unwrap_or(0.0)
+}
+
+/// WSJF-lite score: `(economico + opportunità + urgenza) / sforzo`.
+/// Returns `None` until all four 1-5 parameters are set.
+pub fn value_score(
+    economic: Option<i32>,
+    opportunity: Option<i32>,
+    urgency: Option<i32>,
+    effort: Option<i32>,
+) -> Option<f64> {
+    let (Some(economic), Some(opportunity), Some(urgency), Some(effort)) =
+        (economic, opportunity, urgency, effort)
+    else {
+        return None;
+    };
+    if !(1..=5).contains(&economic)
+        || !(1..=5).contains(&opportunity)
+        || !(1..=5).contains(&urgency)
+        || !(1..=5).contains(&effort)
+    {
+        return None;
+    }
+    Some((economic + opportunity + urgency) as f64 / effort as f64)
+}
+
+/// Maps the continuous score to 1-5 dollar symbols, replicating the legacy
+/// `max(1, round(score))` rating with the `$`–`$$$$$` cap.
+pub fn value_score_dollars(score: f64) -> usize {
+    (score.round() as i64).clamp(1, 5) as usize
 }
 
 pub fn compare_by_value(a: &Project, b: &Project) -> std::cmp::Ordering {

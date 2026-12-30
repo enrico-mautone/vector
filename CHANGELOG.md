@@ -10,7 +10,8 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
 ### Added
 
 - Rust/Leptos CSR web interface in `crates/vector/web`, built with Trunk and embedded into the `vector` binary from `crates/vector/public`.
-- Value-based project ranking: mandatory dollar value on project creation, urgency/effort scoring, live rank preview in the project modal, and active/unlocked value totals.
+- Value-based project ranking with optional effective dollar value, WSJF-lite `economico`/`opportunità`/`urgenza`/`sforzo` pickers, `$`–`$$$$$` value rate badge, live rank preview in the project modal, and active/unlocked value totals.
+- Archive button beside edit in `/projects` project headers with confirmation dialog, plus read-only `Archiviati` page in the sidebar under `Abitudini`.
 - Read-only system habits ("Avanza sui progetti", "Definisci obiettivi") derived from project activity, plus custom habit creation, editing, deletion, and consistency heatmaps (year, month, week).
 - Gamification data on home: XP, level and title, level progress, daily XP goal, activity streak, and value unlocked.
 - Settings page with priority gates, appearance themes, account actions, and value engine explanation.
@@ -19,7 +20,8 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
 
 - Replaced the embedded React bundle with the compiled Leptos/WASM frontend.
 - Added the `value_dollars`, `value_economic`, `value_opportunity`, `value_urgency`, and `value_effort` project fields with schema backfill.
-- Recompute project priority on add, edit, finish, and reorder; reject project creation without a positive dollar value (`Valore del progetto mancante.`).
+- Rename declared value to "Valore Effettivo", allow an empty effective value, and archive projects directly from the header without requiring completed steps.
+- Recompute project priority on add, edit, finish, and reorder.
 - Serve `.wasm` files as `application/wasm`.
 
 ### Fixed

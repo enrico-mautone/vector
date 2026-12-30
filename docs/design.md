@@ -24,7 +24,7 @@ The design preserves per-request route dispatch order (login exemption, auth mid
 | C-004 | `crates/vector/src/domain.rs` | Domain models, ordering and active-objective rules, home action flags, priority and daily-limit gates, habit levels and streaks, bulk step parsing, clamping, identifier generation | JSON model shapes and rules from REQ-008 through REQ-063 |
 | C-005 | `crates/vector/src/quote.rs` | Outbound random quote fetch with null fallback | Home `quote` field contract from REQ-008 |
 | C-006 | `crates/vector/src/frontend.rs` | `include_dir!` embedding of the built frontend bundle in `crates/vector/public`, MIME resolution, and SPA fallback | Hashed assets, `application/wasm`, and SPA fallback from REQ-064 (ADR 0005) |
-| C-007 | `crates/vector/web` | Rust/Leptos CSR application (login, home, projects, habits, settings, modals, toasts, theme) built with Trunk | Web UI over the JSON API; source in `crates/vector/web`, output in `crates/vector/public` |
+| C-007 | `crates/vector/web` | Rust/Leptos CSR application (login, home, projects, archived, habits, settings, modals, toasts, theme) built with Trunk | Web UI over the JSON API; source in `crates/vector/web`, output in `crates/vector/public` |
 | C-008 | `crates/vector/src/{domain,server,db}.rs` | Value-based project ranking, system habits, custom habit CRUD, and gamification (ADR 0006) | Extended project fields, home `gamification`, habits views, and Italian diagnostics |
 
 The storage module depends on the domain module (`EDGE-006`) for row-to-model types, and the HTTP service depends on auth, storage, domain, frontend, and quote (`EDGE-001` through `EDGE-005`).

@@ -10,16 +10,18 @@ The original reconstruction focused on parity with the 1.0.0 API. The product di
 
 ## Decision
 
-Projects store optional numeric fields `value_dollars`, `value_economic`, `value_opportunity`, `value_urgency`, and `value_effort`. Project creation requires a positive `valueDollars`; otherwise the API returns HTTP 400 with `Valore del progetto mancante.`. Edits may change any value field. Schema initialization adds the columns and backfills existing rows.
+Projects store optional numeric fields `value_dollars`, `value_economic`, `value_opportunity`, `value_urgency`, and `value_effort`. `valueDollars` is the optional "Valore Effettivo" and may be null/empty; invalid non-empty values return HTTP 400 with `Valore del progetto mancante.`. Edits may change any value field. Schema initialization adds the columns and backfills existing rows.
+
+The frontend computes the project value rate from the four 1-5 parameters using the legacy WSJF-lite formula `(economico + opportunità + urgenza) / sforzo`, mapped to `$`–`$$$$$` with `clamp(round(score), 1, 5)`.
 
 Active projects are ranked by:
 
-1. `valueDollars` descending.
+1. `valueDollars` descending (missing counts as zero).
 2. `valueUrgency` descending.
 3. `valueEffort` ascending.
 4. Manual priority ascending.
 
-Priority is recomputed after add, edit, finish, and reorder. A project is workable only when its priority rank is at most 5; the daily task limit by rank is 5, 4, 3, 2, 1 for ranks 1 to 5.
+Priority is recomputed after add, edit, finish, and reorder. A project is workable only when its priority rank is at most 5; the daily task limit by rank is 5, 4, 3, 2, 1 for ranks 1 to 5. Archiving is available from the `/projects` header or home and moves the project to the read-only `/archived` page under `Abitudini`.
 
 Two read-only system habits are derived rather than stored as editable rows:
 

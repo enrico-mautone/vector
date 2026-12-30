@@ -7,7 +7,7 @@ use crate::modals::ModalHost;
 use crate::pages::habits::HabitsPage;
 use crate::pages::home::HomePage;
 use crate::pages::login::Login;
-use crate::pages::projects::ProjectsPage;
+use crate::pages::projects::{ArchivedPage, ProjectsPage};
 use crate::pages::settings::SettingsPage;
 use crate::state::{resolved_theme, AppCtx, Route, ToastKind};
 use leptos::prelude::*;
@@ -44,6 +44,7 @@ fn route_subtitle(ctx: AppCtx) -> String {
         },
         Route::Projects => "Ordinati per valore: prima i progetti che valgono di più".to_string(),
         Route::Habits => "Costanza nel tempo, abitudini automatiche e personali".to_string(),
+        Route::Archived => "Progetti archiviati in sola lettura".to_string(),
         Route::Settings => "Regole di priorità, aspetto e account".to_string(),
     }
 }
@@ -162,6 +163,14 @@ fn Shell() -> impl IntoView {
                                     .unwrap_or_else(|| "0/0".to_string())
                             }}
                         </span>
+                    </a>
+                    <a
+                        href="/archived"
+                        class=move || active_class(ctx, Route::Archived)
+                        on:click=move |ev| on_nav_click(ev, ctx, Route::Archived)
+                    >
+                        <span class="ico" inner_html=icons::svg("archive")></span>
+                        <span class="side-label">"Archiviati"</span>
                     </a>
                 </nav>
 
@@ -318,6 +327,7 @@ fn Shell() -> impl IntoView {
                                 Route::Home => view! { <HomePage/> }.into_any(),
                                 Route::Projects => view! { <ProjectsPage/> }.into_any(),
                                 Route::Habits => view! { <HabitsPage/> }.into_any(),
+                                Route::Archived => view! { <ArchivedPage/> }.into_any(),
                                 Route::Settings => view! { <SettingsPage/> }.into_any(),
                             };
                             view! { <div class="page-enter">{page}</div> }.into_any()
